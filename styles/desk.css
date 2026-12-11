@@ -236,6 +236,12 @@
     border-color: #e7c7b9;
   }
 
+  .badge.pending {
+    background: #f6e9c9;
+    color: #7c531d;
+    border-color: #e2cd97;
+  }
+
   .desk-status {
     min-height: 2.25rem;
     padding-block: .45rem;
@@ -328,6 +334,24 @@
     position: relative;
     min-height: 390px;
     background: #f8f6ec;
+  }
+
+  /* 在台槽与待换槽叠放：换版期间旧帧保持可见可读，新帧在隐藏待换槽中装载。 */
+  .frame-stack {
+    display: grid;
+  }
+
+  .frame-stack > .frame-slot {
+    grid-area: 1 / 1;
+    min-width: 0;
+  }
+
+  .frame-pending {
+    z-index: 2;
+  }
+
+  .proof-card[data-switching] {
+    box-shadow: inset 0 0 0 2px #d9b45f;
   }
 
   .frame-slot iframe {

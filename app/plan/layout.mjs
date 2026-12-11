@@ -34,6 +34,16 @@ export function revisePage(layout, pageId) {
   };
 }
 
+// 换版事务在新版真正可读后才提交目标版次，因此用显式设置而不是再次翻转，
+// 以兼容连点收敛后“最后选定”的版次。
+export function setRevisionPage(layout, pageId, revision) {
+  if (revision !== 'proof' && revision !== 'amended') return layout;
+  return {
+    ...layout,
+    rows: layout.rows.map(row => row.id !== pageId ? row : { ...row, revision })
+  };
+}
+
 export function shiftPage(layout, pageId, offset) {
   const oldIndex = layout.rows.findIndex(row => row.id === pageId);
   const newIndex = oldIndex + offset;

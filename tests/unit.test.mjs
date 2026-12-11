@@ -1,12 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { documentById, editionById } from '../app/plan/catalog.mjs';
-import { createLayout, cutPage, presentLayout, revisePage, shiftPage, toggleReading } from '../app/plan/layout.mjs';
+import { createLayout, cutPage, presentLayout, revisePage, setRevisionPage, shiftPage, toggleReading } from '../app/plan/layout.mjs';
 import { frameUrl, parseDeskRoute, parseProofRoute, resumeUrl } from '../app/plan/routes.mjs';
 import { adjustLayout, changeBoard, createDesk, selectProfile, startRun } from '../app/plan/session.mjs';
+import { nextRevision, planRevisionClick } from '../app/preview/switch.mjs';
 import { SampleLedger } from '../app/metrics/ledger.mjs';
 import { compareRuns, removeAdvice, sheetCharge, summarizeRun } from '../app/metrics/budget.mjs';
-import { deliveryReceipt, deliveryStatus } from '../app/handoff/model.mjs';
+import { compileDelivery, deliveryReceipt, deliveryStatus } from '../app/handoff/model.mjs';
 import { handoffHtml } from '../app/handoff/export.mjs';
 import { NoteRegister, noteLocation } from '../app/notes/register.mjs';
 import { composeProof } from '../server/proofs.mjs';
@@ -126,4 +127,90 @@ test('legitimate local documents include section anchors and synthetic art with 
   assert.notDeepEqual(proofFigure('river', 'proof'), proofFigure('river', 'amended'));
   assert.equal(proofFigure('river', 'proof').subarray(1, 4).toString(), 'PNG');
   assert.equal(deliveryPlan('plate', { id: 'missing-art' }, 'proof').status, 404);
+});
+
+test('rapid revision clicks converge on the last chosen edition and can cancel back', () => {
+  // 台面停在初校，连点三下：改校 -> 回到初校（取消在途）-> 再选改校。
+  let pending = null;
+  const targets = [];
+  for (let click = 0; click < 3; click += 1) {
+    const decision = planRevisionClick('proof', pending);
+    targets.push(decision.target);
+    pending = decision.cancel ? null : decision.target;
+  }
+  assert.deepEqual(targets, ['amended', 'proof', 'amended']);
+  assert.equal(pending, 'amended');
+  // 在途目标是改校时再点一次，翻转回台面初校 => 取消事务。
+  assert.equal(planRevisionClick('proof', 'amended').target, 'proof');
+  assert.equal(planRevisionClick('proof', 'amended').cancel, true);
+  assert.equal(planRevisionClick('proof', null).cancel, false);
+  // 台面已是改校、在途是初校时再点，同样收敛回在台版次。
+  assert.equal(planRevisionClick('amended', 'proof').cancel, true);
+  assert.equal(nextRevision('amended', 'proof'), 'amended');
+
+  const layout = createLayout('foldout');
+  const committed = setRevisionPage(layout, 'cover', 'amended');
+  assert.equal(committed.rows[0].revision, 'amended');
+  assert.equal(layout.rows[0].revision, 'proof');
+  assert.equal(setRevisionPage(layout, 'cover', 'unknown'), layout);
+  const desk = adjustLayout(createDesk({ board: 'foldout' }), 'cover', 'set-revision', 'amended');
+  assert.equal(desk.layout.rows[0].revision, 'amended');
+});
+
+test('handoff registers the readable on-stage edition and position while a switch is pending', () => {
+  const desk = startRun(createDesk({ board: 'foldout' }), platform);
+  const run = desk.currentRun;
+  const proofRow = desk.layout.rows[0];
+  const amendedRow = { ...proofRow, revision: 'amended' };
+  const proofRecord = {
+    row: proofRow, sequence: 1, run,
+    address: new URL(origin + '/proof/cover?revision=proof'),
+    bodyReady: true
+  };
+  const pendingRecord = {
+    row: amendedRow, sequence: 9, run,
+    address: new URL(origin + '/proof/cover?revision=amended'),
+    bodyReady: false
+  };
+  const ledger = new SampleLedger(1000);
+  ledger.begin(run);
+  ledger.record(proofRecord, { type: 'mount', childNow: 1101 });
+  ledger.record(proofRecord, { type: 'load', childNow: 1110 });
+  ledger.record(proofRecord, { type: 'body', childNow: 1190 });
+  ledger.record(pendingRecord, { type: 'mount', childNow: 5000 });
+  ledger.record(pendingRecord, { type: 'load', childNow: 5010 });
+
+  // 换版在途：pool.list 只返回台上的初校主记录，在途改校不可交接。
+  const pendingPool = {
+    list: () => [proofRecord],
+    position: () => ({ y: 513, section: 'register', title: '折缝与对齐' }),
+    headline: () => '初校正文'
+  };
+  const during = compileDelivery(desk, pendingPool, ledger, [], origin);
+  const coverDuring = during.pages.find(page => page.id === 'cover');
+  assert.equal(coverDuring.edition, 'proof');
+  assert.equal(coverDuring.stamp, 'P1');
+  assert.equal(coverDuring.section, 'register');
+  assert.equal(coverDuring.sectionTitle, '折缝与对齐');
+  assert.equal(coverDuring.ready, true);
+  assert.equal(during.complete, true);
+  const receiptDuring = deliveryReceipt(during);
+  assert.equal(receiptDuring.pages[0].edition, 'proof');
+  assert.equal(receiptDuring.pages[0].section, 'register');
+
+  // 新版正文就绪并提交后：权威版次与在台记录都换成改校，回执以新版本入册。
+  const committedRecord = { ...pendingRecord, bodyReady: true };
+  const committedDesk = adjustLayout(desk, 'cover', 'set-revision', 'amended');
+  const committedPool = {
+    list: () => [committedRecord],
+    position: () => ({ y: 520, section: 'register', title: '折缝与对齐' }),
+    headline: () => '改校正文'
+  };
+  const after = compileDelivery(committedDesk, committedPool, ledger, [], origin);
+  const coverAfter = after.pages.find(page => page.id === 'cover');
+  assert.equal(coverAfter.edition, 'amended');
+  assert.equal(coverAfter.stamp, 'P2');
+  assert.equal(coverAfter.ready, true);
+  assert.equal(deliveryReceipt(after).pages[0].edition, 'amended');
+  assert.equal(deliveryStatus(after), '可交接');
 });

@@ -1,3 +1,4 @@
+import { editionById, sectionById } from '../plan/catalog.mjs';
 import { deliveryReceipt, deliveryStatus } from './model.mjs';
 import { action, badge, definitionList, element, empty, readableBytes, table } from '../ui/dom.mjs';
 
@@ -30,6 +31,19 @@ function header(model) {
   ]);
 }
 
+function receiptNote(receipt, modelRun) {
+  if (receipt?.run !== modelRun) return null;
+  const detail = receipt.pages.map(page => {
+    const stamp = page.stamp ?? editionById(page.edition)?.stamp ?? '';
+    const sectionTitle = page.sectionTitle ?? sectionById(page.section)?.label ?? '开页文字';
+    return (page.folio ?? page.id) + ' ' + stamp + ' ' + sectionTitle;
+  }).join('；');
+  return element('p', {
+    id: 'last-receipt',
+    text: '已入册 ' + receipt.pages.length + ' 页 · ' + receipt.run + (detail ? ' · ' + detail : '')
+  });
+}
+
 function deliveryActions(model, receipt, commands) {
   const resume = element('input', {
     readOnly: true,
@@ -57,9 +71,7 @@ function deliveryActions(model, receipt, commands) {
       }),
       action('保存校样清单', { id: 'save-handoff' }, () => commands.export(model))
     ]),
-    receipt?.run === model.run
-      ? element('p', { id: 'last-receipt', text: '已入册 ' + receipt.pages.length + ' 页 · ' + receipt.run })
-      : null
+    receiptNote(receipt, model.run)
   ].filter(Boolean));
 }
 

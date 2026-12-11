@@ -70,6 +70,12 @@ export class SampleLedger {
     return this.entries(runId).findLast(entry => entry.page === pageId && entry.live);
   }
 
+  // 按池记录的挂载身份取条目：换版在途时同一页可能同时有在台记录与待换记录，
+  // 交接页册必须取正在展示的那条，而不是后挂载的在途条目。
+  entryFor(runId, record) {
+    return this.#byRun.get(runId)?.entries.get(timingIdentity(record.row.id, record.sequence));
+  }
+
   clock(runId) {
     return this.#byRun.get(runId)?.run.start ?? 0;
   }

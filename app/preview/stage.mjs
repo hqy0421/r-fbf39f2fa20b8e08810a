@@ -1,4 +1,4 @@
-import { SECTIONS } from '../plan/catalog.mjs';
+import { SECTIONS, editionById } from '../plan/catalog.mjs';
 import { presentLayout } from '../plan/layout.mjs';
 import { action, element } from '../ui/dom.mjs';
 
@@ -11,7 +11,11 @@ function cardHeader(row, handlers) {
     element('span', { classes: 'card-folio', text: row.folio }),
     element('div', {}, [
       element('h2', { text: row.title }),
-      element('p', { text: row.lane + ' · ' + row.format + ' · ' + row.stamp })
+      element('p', {
+        classes: 'edition-line',
+        text: row.lane + ' · ' + row.format + ' · ' + row.stamp,
+        data: { editionLine: row.id }
+      })
     ])
   ]);
   const phase = element('span', {
@@ -51,6 +55,12 @@ function proofSlot(row) {
   return slot;
 }
 
+// 在台槽与待换槽叠放在同一网格区域：换版期间旧版槽保持可见可读，
+// 目标版次在隐藏的待换槽里装载，就绪后再提升为在台槽。
+function proofBody(row) {
+  return element('div', { classes: 'frame-stack', data: { stack: row.id } }, [proofSlot(row)]);
+}
+
 export class PreviewStage {
   #container;
   #pool;
@@ -74,12 +84,58 @@ export class PreviewStage {
   #addCard(row, run) {
     const card = document.getElementById('proof-card').content.firstElementChild.cloneNode();
     card.dataset.page = row.id;
-    const host = proofSlot(row);
-    card.append(cardHeader(row, this.#handlers), host, cardFooter(row, this.#handlers));
+    const body = proofBody(row);
+    const host = body.querySelector('[data-slot]');
+    card.append(cardHeader(row, this.#handlers), body, cardFooter(row, this.#handlers));
     this.#container.append(card);
     this.#cards.set(row.id, card);
     if (run) this.#pool.mount(host, row, run);
     return card;
+  }
+
+  // 为一次换版事务准备隐藏的待换宿主；连点时旧的待换宿主会被弃用。
+  preparePending(id, row) {
+    const card = this.#cards.get(id);
+    const stack = card?.querySelector('[data-stack]');
+    if (!card || !stack) return null;
+    stack.querySelector('[data-pending-slot]')?.remove();
+    const pending = element('div', {
+      classes: 'frame-slot frame-pending',
+      data: { pendingSlot: id },
+      hidden: true
+    });
+    stack.append(pending);
+    card.dataset.switching = row.revision;
+    return pending;
+  }
+
+  showPending(id) {
+    const pending = this.#cards.get(id)?.querySelector('[data-pending-slot]');
+    if (pending) pending.hidden = false;
+  }
+
+  // 新版正文就绪：旧在台槽连同旧帧一起移除，待换槽提升为正式槽并更新版次行。
+  acceptPending(id, row) {
+    const card = this.#cards.get(id);
+    const stack = card?.querySelector('[data-stack]');
+    if (!card || !stack) return;
+    stack.querySelector('[data-slot]')?.remove();
+    const pending = stack.querySelector('[data-pending-slot]');
+    if (pending) {
+      pending.hidden = false;
+      pending.classList.remove('frame-pending');
+      pending.setAttribute('data-slot', id);
+      pending.removeAttribute('data-pending-slot');
+    }
+    const line = card.querySelector('[data-edition-line]');
+    if (line) line.textContent = row.lane + ' · ' + row.format + ' · ' + editionById(row.revision).stamp;
+    delete card.dataset.switching;
+  }
+
+  cancelPending(id) {
+    const card = this.#cards.get(id);
+    card?.querySelector('[data-pending-slot]')?.remove();
+    if (card) delete card.dataset.switching;
   }
 
   replacePage(layout, id, run) {

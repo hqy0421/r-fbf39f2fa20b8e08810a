@@ -1,9 +1,9 @@
 import { editionById, profileById } from '../plan/catalog.mjs';
-import { rowInLayout } from '../plan/layout.mjs';
 import { resumeUrl } from '../plan/routes.mjs';
 import { sheetCharge, summarizeRun } from '../metrics/budget.mjs';
 
-function handoffPage(row, record, entry, pool) {
+function handoffPage(record, entry, pool) {
+  const row = record.row;
   const edition = editionById(row.revision);
   const position = pool.position(row.id);
   const charge = sheetCharge(entry);
@@ -15,7 +15,8 @@ function handoffPage(row, record, entry, pool) {
     stock: row.stock,
     edition: edition.id,
     stamp: edition.stamp,
-    ready: entry?.load !== null && entry?.load !== undefined,
+    // 只有正文真正到达并装入读面才算可读；iframe 文档外壳 load 不算。
+    ready: record.bodyReady === true,
     plate: entry?.plate ?? 'waiting',
     excerpt: pool.headline(row.id),
     section: position?.section ?? 'opening',
@@ -28,10 +29,12 @@ function handoffPage(row, record, entry, pool) {
 export function compileDelivery(desk, pool, ledger, notes, origin) {
   const run = desk.currentRun;
   if (!run) return null;
+  // pool.list 只返回正在台上的主记录：换版在途时它仍是旧版，
+  // 因此页册里的版次、段落和可读性都对应读者真正能读的那一份。
   const mounted = pool.list(run.id);
   const pages = mounted.flatMap(record => {
-    const row = rowInLayout(desk.layout, record.row.id);
-    return row ? [handoffPage(row, record, ledger.current(run.id, row.id), pool)] : [];
+    const entry = ledger.entryFor?.(run.id, record) ?? ledger.current(run.id, record.row.id);
+    return [handoffPage(record, entry, pool)];
   });
   const budget = summarizeRun(ledger.entries(run.id), desk.layout.board.budget);
   return {
@@ -60,7 +63,14 @@ export function deliveryReceipt(model) {
     run: model.run,
     board: model.board.id,
     at: new Date().toISOString(),
-    pages: model.pages.map(page => ({ id: page.id, edition: page.edition, section: page.section })),
+    pages: model.pages.map(page => ({
+      id: page.id,
+      folio: page.folio,
+      stamp: page.stamp,
+      edition: page.edition,
+      section: page.section,
+      sectionTitle: page.sectionTitle
+    })),
     bytes: model.budget.spent,
     resume: model.resume
   };

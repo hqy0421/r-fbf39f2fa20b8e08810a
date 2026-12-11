@@ -1,4 +1,4 @@
-import { createLayout, cutPage, focusPage, revisePage, shiftPage, toggleReading } from './layout.mjs';
+import { createLayout, cutPage, focusPage, revisePage, setRevisionPage, shiftPage, toggleReading } from './layout.mjs';
 import { profileById } from './catalog.mjs';
 
 export function createDesk(route) {
@@ -49,6 +49,7 @@ export function adjustLayout(desk, page, operation, value) {
     case 'remove': return { ...desk, layout: cutPage(desk.layout, page) };
     case 'move': return { ...desk, layout: shiftPage(desk.layout, page, value) };
     case 'revise': return { ...desk, layout: revisePage(desk.layout, page) };
+    case 'set-revision': return { ...desk, layout: setRevisionPage(desk.layout, page, value) };
     case 'reading': return { ...desk, layout: toggleReading(desk.layout, page) };
     default: return desk;
   }
